@@ -1106,6 +1106,7 @@
     let pendingBulkEnvelopeAmount = "";
     let pendingBulkEnvelopeBreakdown = "";
     let pendingBulkEnvelopeIndices = [];
+    let pendingBulkSplitOps = [];
     let splittingSourceEnvelope = null;
     let singleAcceptDebounceTimer = null;
     let appRefreshTimer = null;
@@ -2759,6 +2760,27 @@
       populateEnvelopePickerModal(`Tanlangan ${indices.length} ta arizani tasdiqlash uchun konvertlar sonini belgilang:`, null);
     }
 
+    function parseDecimalCount(val) {
+      if (val === null || val === undefined) return 0;
+      const cleaned = String(val).trim().replace(/,/g, '.').replace(/[^0-9.]/g, '');
+      if (!cleaned) return 0;
+      const num = parseFloat(cleaned);
+      return isNaN(num) ? 0 : Math.round(num * 10000) / 10000;
+    }
+
+    function formatDecimalDisplay(num) {
+      const rounded = Math.round((Number(num) || 0) * 10000) / 10000;
+      if (rounded <= 0) return "0";
+      return String(rounded).replace('.', ',');
+    }
+
+    function isCountWithinStock(perRecCount, bulkCount, totalFree) {
+      if (perRecCount <= 0) return true;
+      if (totalFree >= 999) return true;
+      const neededSource = Math.ceil((perRecCount * bulkCount) - 1e-9);
+      return neededSource <= totalFree;
+    }
+
     function populateEnvelopePickerModal(customTitleText, recIdx) {
       const container = document.getElementById('pickEnvelopeListContainer');
       const descEl = document.getElementById('pickEnvelopeDescText');
@@ -2808,7 +2830,7 @@
               </div>
               <div class="step-ctrl">
                 <button type="button" class="step-btn" onclick="stepPickEnvCount(${pIdx}, -1)">−</button>
-                <input type="tel" id="pick-inp-${pIdx}" class="step-val-input pick-env-count-inp" inputmode="numeric" value="${initCnt}" data-idx="${pIdx}" data-amount="${escHtml(amtStr)}" data-max="999" data-total-free="999" oninput="onPickEnvInputChanged(${pIdx})">
+                <input type="text" id="pick-inp-${pIdx}" class="step-val-input pick-env-count-inp" inputmode="decimal" value="${formatDecimalDisplay(initCnt)}" data-idx="${pIdx}" data-amount="${escHtml(amtStr)}" data-max="999" data-total-free="999" oninput="onPickEnvInputChanged(${pIdx})">
                 <button type="button" id="pick-plus-${pIdx}" class="step-btn" onclick="stepPickEnvCount(${pIdx}, 1)">+</button>
               </div>
             </div>
@@ -2829,12 +2851,12 @@
           const heldC = Number(backendHeldMap[a.amount]) || 0;
           const totalFreeForThis = freeC + heldC;
           if (totalFreeForThis > 0) {
-            const maxPerRec = bulkCount > 1 ? Math.floor(totalFreeForThis / bulkCount) : totalFreeForThis;
+            const maxWholePerRec = bulkCount > 1 ? Math.floor(totalFreeForThis / bulkCount) : totalFreeForThis;
             itemsToRender.push({
               amount: a.amount,
               totalFree: totalFreeForThis,
-              maxAllowed: maxPerRec,
-              initCnt: Math.min(maxPerRec, currentBreakdownMap[a.amount] || 0)
+              maxAllowed: maxWholePerRec,
+              initCnt: Math.min(maxWholePerRec, currentBreakdownMap[a.amount] || 0)
             });
           }
         });
@@ -2851,9 +2873,13 @@
         } else {
           let html = "";
           itemsToRender.forEach((item, pIdx) => {
-            const hidePlus = item.initCnt >= item.maxAllowed ? 'visibility:hidden; pointer-events:none;' : '';
+            const canPlusNext = isCountWithinStock(Math.floor(item.initCnt + 1 + 1e-9), bulkCount, item.totalFree);
+            const hidePlus = !canPlusNext ? 'visibility:hidden; pointer-events:none;' : '';
+            const canHalf = bulkCount > 1 && isCountWithinStock(0.5, bulkCount, item.totalFree);
             const subNote = (bulkCount > 1 && item.maxAllowed === 0)
-              ? `Mavjud: ${item.totalFree} dona (${bulkCount} ta arizaga yetmaydi)`
+              ? (canHalf
+                  ? `Mavjud: ${item.totalFree} dona (0,5 dan bo'lish mumkin)`
+                  : `Mavjud: ${item.totalFree} dona (${bulkCount} ta arizaga yetmaydi)`)
               : `Mavjud: ${item.totalFree} dona`;
 
             html += `
@@ -2862,11 +2888,11 @@
                   <div style="font-size:13.5px; font-weight:600; color:var(--text-color);">
                     <i class="fi fi-rr-envelope" style="color:var(--accent-color)"></i> ${escHtml(item.amount)}
                   </div>
-                  <div style="font-size:11.5px; color:${item.maxAllowed === 0 ? 'var(--warning-text)' : 'var(--success-text)'}; font-weight:600;">${escHtml(subNote)}</div>
+                  <div style="font-size:11.5px; color:${item.maxAllowed === 0 && !canHalf ? 'var(--warning-text)' : 'var(--success-text)'}; font-weight:600;">${escHtml(subNote)}</div>
                 </div>
                 <div class="step-ctrl">
                   <button type="button" class="step-btn" onclick="stepPickEnvCount(${pIdx}, -1)">−</button>
-                  <input type="tel" id="pick-inp-${pIdx}" class="step-val-input pick-env-count-inp" inputmode="numeric" value="${item.initCnt}" data-idx="${pIdx}" data-amount="${escHtml(item.amount)}" data-max="${item.maxAllowed}" data-total-free="${item.totalFree}" oninput="onPickEnvInputChanged(${pIdx})">
+                  <input type="text" id="pick-inp-${pIdx}" class="step-val-input pick-env-count-inp" inputmode="decimal" value="${formatDecimalDisplay(item.initCnt)}" data-idx="${pIdx}" data-amount="${escHtml(item.amount)}" data-max="${item.maxAllowed}" data-total-free="${item.totalFree}" oninput="onPickEnvInputChanged(${pIdx})">
                   <button type="button" id="pick-plus-${pIdx}" class="step-btn" style="${hidePlus}" onclick="stepPickEnvCount(${pIdx}, 1)">+</button>
                 </div>
               </div>
@@ -2886,9 +2912,11 @@
       const inp = document.getElementById(`pick-inp-${pIdx}`);
       const plusBtn = document.getElementById(`pick-plus-${pIdx}`);
       if (!inp || !plusBtn) return;
-      const maxAllowed = parseInt(inp.getAttribute('data-max') || '999', 10);
-      const cur = parseInt(inp.value, 10) || 0;
-      if (cur >= maxAllowed) {
+      const totalFree = parseInt(inp.getAttribute('data-total-free') || '999', 10);
+      const bulkCount = (bulkApprovingRecordIndices && bulkApprovingRecordIndices.length > 0) ? bulkApprovingRecordIndices.length : 1;
+      const cur = parseDecimalCount(inp.value);
+      const nextPlus = Math.floor(cur + 1 + 1e-9);
+      if (!isCountWithinStock(nextPlus, bulkCount, totalFree)) {
         plusBtn.style.visibility = 'hidden';
         plusBtn.style.pointerEvents = 'none';
       } else {
@@ -2900,17 +2928,18 @@
     function stepPickEnvCount(pIdx, delta) {
       const inp = document.getElementById(`pick-inp-${pIdx}`);
       if (!inp) return;
-      const maxAllowed = parseInt(inp.getAttribute('data-max') || '999', 10);
       const totalFree = parseInt(inp.getAttribute('data-total-free') || '999', 10);
       const amtStr = inp.getAttribute('data-amount') || '';
       const bulkCount = (bulkApprovingRecordIndices && bulkApprovingRecordIndices.length > 0) ? bulkApprovingRecordIndices.length : 1;
 
-      let cur = parseInt(inp.value, 10) || 0;
-      let next = cur + delta;
+      let cur = parseDecimalCount(inp.value);
+      let next = delta > 0 ? Math.floor(cur + 1 + 1e-9) : Math.ceil(cur - 1 - 1e-9);
       if (next < 0) next = 0;
-      if (next > maxAllowed) next = maxAllowed;
+      if (!isCountWithinStock(next, bulkCount, totalFree)) {
+        next = cur;
+      }
 
-      inp.value = next;
+      inp.value = formatDecimalDisplay(next);
       const row = document.getElementById(`pick-row-${pIdx}`);
       if (row) {
         if (next > 0) row.classList.add('active-pick');
@@ -2920,21 +2949,39 @@
       updateStepPlusBtnVisibility(pIdx);
       updatePickEnvelopeTotalBar();
 
-      if (delta > 0 && bulkCount > 1 && next === maxAllowed && maxAllowed > 0 && totalFree < 999) {
-        showNotice(`Sizda ${totalFree} dona «${amtStr}» konvert mavjud. Tanlangan ${bulkCount} ta arizaning har biriga ${maxAllowed} donadan to'g'ri keladi.`);
+      const maxWhole = (bulkCount > 1 && totalFree < 999) ? Math.floor(totalFree / bulkCount) : totalFree;
+      if (delta > 0 && bulkCount > 1 && next === maxWhole && maxWhole > 0 && totalFree < 999) {
+        showNotice(`Sizda ${totalFree} dona «${amtStr}» konvert mavjud. Tanlangan ${bulkCount} ta arizaning har biriga ${maxWhole} donadan to'g'ri keladi.`);
       }
     }
 
     function onPickEnvInputChanged(pIdx) {
       const inp = document.getElementById(`pick-inp-${pIdx}`);
       if (!inp) return;
-      inp.value = inp.value.replace(/\D/g, '');
-      const maxAllowed = parseInt(inp.getAttribute('data-max') || '999', 10);
-      let val = parseInt(inp.value, 10) || 0;
-      if (val > maxAllowed) {
-        val = maxAllowed;
-        inp.value = val;
+
+      let raw = String(inp.value || "").replace(/[^0-9.,]/g, '');
+      const sepMatch = raw.match(/[.,]/);
+      if (sepMatch) {
+        const firstSepIdx = sepMatch.index;
+        const sepChar = sepMatch[0];
+        const before = raw.slice(0, firstSepIdx);
+        const after = raw.slice(firstSepIdx + 1).replace(/[.,]/g, '');
+        raw = before + sepChar + after;
       }
+      if (inp.value !== raw) {
+        inp.value = raw;
+      }
+
+      const totalFree = parseInt(inp.getAttribute('data-total-free') || '999', 10);
+      const bulkCount = (bulkApprovingRecordIndices && bulkApprovingRecordIndices.length > 0) ? bulkApprovingRecordIndices.length : 1;
+      let val = parseDecimalCount(raw);
+
+      if (val > 0 && !isCountWithinStock(val, bulkCount, totalFree)) {
+        const maxWhole = bulkCount > 1 ? Math.floor(totalFree / bulkCount) : totalFree;
+        val = maxWhole > 0 ? maxWhole : (isCountWithinStock(0.5, bulkCount, totalFree) ? 0.5 : 0);
+        inp.value = formatDecimalDisplay(val);
+      }
+
       const row = document.getElementById(`pick-row-${pIdx}`);
       if (row) {
         if (val > 0) row.classList.add('active-pick');
@@ -2945,39 +2992,105 @@
     }
 
     function updatePickEnvelopeTotalBar() {
-      let totalCnt = 0;
-      let totalSum = 0;
+      const totalBar = document.getElementById('pickEnvelopeTotalBar');
+      if (!totalBar) return;
+      const bulkCount = (bulkApprovingRecordIndices && bulkApprovingRecordIndices.length > 0) ? bulkApprovingRecordIndices.length : 1;
+
+      let perRecPieces = 0;
+      let perRecSum = 0;
+      let splitNotes = [];
+
       document.querySelectorAll('.pick-env-count-inp').forEach(inp => {
-        const cnt = parseInt(inp.value, 10) || 0;
+        const cnt = parseDecimalCount(inp.value);
         const amtStr = inp.getAttribute('data-amount') || '';
         const unitVal = parseInt(amtStr.replace(/\D/g, ''), 10) || 0;
         if (cnt > 0 && unitVal > 0) {
-          totalCnt += cnt;
-          totalSum += (cnt * unitVal);
+          const wholeCnt = Math.floor(cnt + 1e-9);
+          const fracCnt = Math.round((cnt - wholeCnt) * 10000) / 10000;
+          if (wholeCnt > 0) {
+            perRecPieces += wholeCnt;
+            perRecSum += (wholeCnt * unitVal);
+          }
+          if (fracCnt > 0) {
+            const splitUnit = Math.round(unitVal * fracCnt);
+            perRecPieces += 1;
+            perRecSum += splitUnit;
+
+            const neededSource = Math.ceil((bulkCount * fracCnt) - 1e-9);
+            const piecesPerEnv = splitUnit > 0 ? Math.floor(unitVal / splitUnit) : 0;
+            const leftoverCount = Math.max(0, (neededSource * piecesPerEnv) - bulkCount);
+            const leftoverText = leftoverCount > 0
+              ? `, <b>${leftoverCount} ta ${formatSumText(splitUnit)}</b> sizda qoladi`
+              : '';
+            splitNotes.push(`${neededSource} dona ${escHtml(amtStr)} maydalanadi (${bulkCount} ta arizaga ${formatSumText(splitUnit)} dan${leftoverText})`);
+          }
         }
       });
-      const cntEl = document.getElementById('pickTotalCountText');
-      const sumEl = document.getElementById('pickTotalSumText');
-      if (cntEl) cntEl.innerText = totalCnt;
-      if (sumEl) sumEl.innerText = formatSumText(totalSum);
+
+      if (splitNotes.length > 0) {
+        totalBar.innerHTML = `
+          <div>Har bir arizaga: <b>${perRecPieces} dona</b> — <span style="color:var(--amount-text);">${formatSumText(perRecSum)}</span></div>
+          <div style="font-size:11.5px; color:var(--hint-color); font-weight:500; margin-top:3px;">${splitNotes.join('<br>')}</div>
+        `;
+      } else {
+        totalBar.innerHTML = `
+          Tanlandi: <span id="pickTotalCountText">${perRecPieces}</span> dona — <span id="pickTotalSumText" style="color:var(--amount-text);">${formatSumText(perRecSum)}</span>
+        `;
+      }
     }
 
     function confirmPickedEnvelopes() {
-      const chosen = [];
+      const isManager = isAdminUser || (currentUser && currentUser.role === "Boshqaruvchi");
+      const chosenMap = {};
+      const splitOps = [];
       let totalCnt = 0;
       let totalSum = 0;
+      let invalidSplitMsg = "";
 
       document.querySelectorAll('.pick-env-count-inp').forEach(inp => {
-        const cnt = parseInt(inp.value, 10) || 0;
+        const cnt = parseDecimalCount(inp.value);
         const amtStr = inp.getAttribute('data-amount') || '';
         const unitVal = parseInt(amtStr.replace(/\D/g, ''), 10) || 0;
         if (cnt > 0 && unitVal > 0) {
-          chosen.push({ amount: amtStr, count: cnt, unitVal: unitVal });
-          totalCnt += cnt;
-          totalSum += (cnt * unitVal);
+          const wholeCnt = Math.floor(cnt + 1e-9);
+          const fracCnt = Math.round((cnt - wholeCnt) * 10000) / 10000;
+
+          if (wholeCnt > 0) {
+            if (!chosenMap[amtStr]) chosenMap[amtStr] = { amount: amtStr, count: 0, unitVal: unitVal };
+            chosenMap[amtStr].count += wholeCnt;
+            totalCnt += wholeCnt;
+            totalSum += (wholeCnt * unitVal);
+          }
+
+          if (fracCnt > 0) {
+            const splitUnitVal = Math.round(unitVal * fracCnt);
+            if (splitUnitVal < 1000 || splitUnitVal % 1000 !== 0) {
+              invalidSplitMsg = `«${amtStr}» konvert uchun kiritilgan kasr qism aniq summaga bo'linmaydi (masalan: 0,5 kiriting)!`;
+              return;
+            }
+            const splitAmtStr = formatSumText(splitUnitVal);
+            if (!chosenMap[splitAmtStr]) chosenMap[splitAmtStr] = { amount: splitAmtStr, count: 0, unitVal: splitUnitVal };
+            chosenMap[splitAmtStr].count += 1;
+            totalCnt += 1;
+            totalSum += splitUnitVal;
+
+            if (!isManager) {
+              splitOps.push({
+                sourceAmount: amtStr,
+                targetAmount: splitAmtStr,
+                perRecFrac: fracCnt
+              });
+            }
+          }
         }
       });
 
+      if (invalidSplitMsg) {
+        showNotice(invalidSplitMsg);
+        return;
+      }
+
+      const chosen = Object.values(chosenMap);
       if (!chosen.length || totalCnt <= 0) {
         showNotice("Iltimos, kamida 1 ta konvert sonini belgilang!");
         return;
@@ -2990,7 +3103,7 @@
       if (bulkApprovingRecordIndices && bulkApprovingRecordIndices.length > 0) {
         const indices = bulkApprovingRecordIndices.slice();
         closePickEnvelopeModal();
-        openBulkEnvConfirmModal(indices, totalSumFormatted, breakdownStr);
+        openBulkEnvConfirmModal(indices, totalSumFormatted, breakdownStr, splitOps);
         return;
       }
 
@@ -3004,6 +3117,7 @@
         amountInput.value = totalSumFormatted;
         amountInput.setAttribute('data-env-selected', '1');
         amountInput.setAttribute('data-env-breakdown', breakdownStr);
+        amountInput.setAttribute('data-env-split-ops', splitOps.length ? JSON.stringify(splitOps) : "");
       }
       if (envNote) {
         envNote.style.color = "var(--success-text)";
@@ -3027,14 +3141,28 @@
       document.getElementById('pickEnvelopeModal').classList.remove('show');
     }
 
-    function openBulkEnvConfirmModal(indices, amountStr, breakdownStr) {
+    function openBulkEnvConfirmModal(indices, amountStr, breakdownStr, splitOps) {
       pendingBulkEnvelopeIndices = indices;
       pendingBulkEnvelopeAmount = amountStr;
       pendingBulkEnvelopeBreakdown = breakdownStr || `${amountStr} x 1`;
+      pendingBulkSplitOps = splitOps || [];
 
       const prettyBd = pendingBulkEnvelopeBreakdown.replace(/x/g, '×');
+      let splitSummaryHtml = "";
+      if (pendingBulkSplitOps.length > 0) {
+        splitSummaryHtml = pendingBulkSplitOps.map(op => {
+          const neededSrc = Math.ceil((indices.length * op.perRecFrac) - 1e-9);
+          const srcU = parseInt(String(op.sourceAmount).replace(/\D/g, ''), 10) || 0;
+          const tgtU = parseInt(String(op.targetAmount).replace(/\D/g, ''), 10) || 0;
+          const perEnv = tgtU > 0 ? Math.floor(srcU / tgtU) : 0;
+          const rem = Math.max(0, (neededSrc * perEnv) - indices.length);
+          const remStr = rem > 0 ? `, <b>${rem} ta ${escHtml(op.targetAmount)}</b> sizda qoladi` : '';
+          return `<div style="font-size:11.5px; color:var(--accent-color); font-weight:600; margin-top:3px;">✂️ ${neededSrc} dona ${escHtml(op.sourceAmount)} maydalanadi${remStr}</div>`;
+        }).join('');
+      }
+
       document.getElementById('bulkSelectedEnvBadge').innerHTML =
-        `✉️ Har bir arizaga: ${escHtml(amountStr)}<div style="font-size:11.5px; color:var(--hint-color); font-weight:500; margin-top:2px;">(${escHtml(prettyBd)})</div>`;
+        `✉️ Har bir arizaga: ${escHtml(amountStr)}<div style="font-size:11.5px; color:var(--hint-color); font-weight:500; margin-top:2px;">(${escHtml(prettyBd)})</div>${splitSummaryHtml}`;
       document.getElementById('bulkEnvRecordsSection').style.display = "block";
 
       let listHtml = "";
@@ -3061,6 +3189,7 @@
       pendingBulkEnvelopeIndices = [];
       pendingBulkEnvelopeAmount = "";
       pendingBulkEnvelopeBreakdown = "";
+      pendingBulkSplitOps = [];
       document.getElementById('bulkEnvConfirmModal').classList.remove('show');
     }
 
@@ -3073,16 +3202,31 @@
       const chosenIndices = checkedEls.map(el => Number(el.value));
       const amt = pendingBulkEnvelopeAmount;
       const bd = pendingBulkEnvelopeBreakdown;
+      const splitOps = pendingBulkSplitOps.slice();
 
       const isManager = isAdminUser || (currentUser && currentUser.role === "Boshqaruvchi");
       if (!isManager) {
-        const perRecMap = parseBreakdownMapJS(bd, amt);
         const availList = (myEnvelopeSummary && myEnvelopeSummary.available) ? myEnvelopeSummary.available : [];
         const freeByAmt = {};
         availList.forEach(a => { freeByAmt[a.amount] = Number(a.freeCount) || 0; });
 
+        const splitTargetSet = new Set(splitOps.map(op => op.targetAmount));
+        const perRecMap = parseBreakdownMapJS(bd, amt);
+        const totalNeededByDenom = {};
+
         for (const denom in perRecMap) {
-          const neededTotal = perRecMap[denom] * chosenIndices.length;
+          if (!splitTargetSet.has(denom)) {
+            totalNeededByDenom[denom] = (totalNeededByDenom[denom] || 0) + (perRecMap[denom] * chosenIndices.length);
+          }
+        }
+
+        splitOps.forEach(op => {
+          const neededSrc = Math.ceil((chosenIndices.length * op.perRecFrac) - 1e-9);
+          totalNeededByDenom[op.sourceAmount] = (totalNeededByDenom[op.sourceAmount] || 0) + neededSrc;
+        });
+
+        for (const denom in totalNeededByDenom) {
+          const neededTotal = totalNeededByDenom[denom];
           const haveFree = freeByAmt[denom] || 0;
           if (neededTotal > haveFree) {
             showNotice(`Tanlangan ${chosenIndices.length} ta ariza uchun jami ${neededTotal} dona «${denom}» konvert kerak, ammo sizda ${haveFree} dona bo'sh mavjud!`);
@@ -3092,8 +3236,9 @@
       }
 
       closeBulkEnvConfirmModal();
-      executeBulkStatusUpdate(chosenIndices, 'Tasdiqlangan', amt, bd);
+      executeBulkStatusUpdate(chosenIndices, 'Tasdiqlangan', amt, bd, splitOps);
     }
+
 
     function openAddEnvelopeModal() {
       document.getElementById('envAmountInput').value = "";
@@ -3962,7 +4107,7 @@
       }
     }
 
-    function executeBulkStatusUpdate(indices, targetStatus, forcedEnvelopeAmount, forcedEnvelopeBreakdown) {
+    function executeBulkStatusUpdate(indices, targetStatus, forcedEnvelopeAmount, forcedEnvelopeBreakdown, splitOps) {
       if (!indices || !indices.length) return;
 
       const itemsPayload = [];
@@ -4049,12 +4194,15 @@
 
       sendPost({
         action: "BULK_UPDATE_RECORDS",
+        chatId: chatId,
+        approverFio: (currentUser && currentUser.role === "Maslahatchi") ? currentUser.fio : (currentUser ? currentUser.fio : ""),
+        splitOps: splitOps || [],
         items: itemsPayload
       }).then(() => {
         scheduleAppRefresh(activeTabId, 2000);
       });
     }
-
+    
     function isAmountValid(val) {
       if (!val) return false;
       const digits = String(val).replace(/\D/g, '');
@@ -4179,8 +4327,6 @@
         </div>
       `;
     }
-
-    let isNewRecsSummaryOpen = false;
 
     let summaryOpenByCategory = {
       newRecs: false,
@@ -4658,8 +4804,18 @@
       const updatedAddr = addrInput ? cleanBackslashQuotes(addrInput.value.trim()) : rec.address;
       const finalHasEnv = newStatus === "Rad etilgan" ? false : Boolean(envSelected || newStatus === "Tasdiqlangan" || newStatus === "Berib yuborilgan" || newStatus === "Yetqazilgan");
 
+      let singleSplitOps = [];
+      if (newStatus === "Tasdiqlangan" && amountInput) {
+        const rawSplitAttr = amountInput.getAttribute('data-env-split-ops') || "";
+        if (rawSplitAttr) {
+          try { singleSplitOps = JSON.parse(rawSplitAttr); } catch (e) { singleSplitOps = []; }
+        }
+      }
+
       const payload = {
         action: "UPDATE_RECORD",
+        chatId: chatId,
+        splitOps: singleSplitOps,
         sheetName: rec.sheetName,
         ownerChatId: rec.ownerChatId,
         rowIndex: rec.rowIndex,
