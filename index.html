@@ -858,7 +858,7 @@
       <div id="managerEnvelopeView" style="display:none;">
         <div class="sub-tab-bar">
           <button type="button" class="sub-tab-btn active" id="subTabAdvBtn" onclick="openEnvelopeSubTab('advisors')">
-            <i class="fi fi-rr-compass-alt"></i> Maslahatchilar <span class="badge" id="b-env-advisors">0</span>
+            <i class="fi fi-rr-users-alt"></i> Hodimlar <span class="badge" id="b-env-advisors">0</span>
           </button>
           <button type="button" class="sub-tab-btn" id="subTabEnvBtn" onclick="openEnvelopeSubTab('envelopes')">
             <i class="fi fi-rr-envelope"></i> Konvertlar <span class="badge" id="b-env-list">0</span>
@@ -1217,6 +1217,26 @@
       return map;
     }
 
+    function isHolder() {
+      const e = myEnvelopeSummary || {};
+      return Boolean(!isAdminUser && currentUser && currentUser.role === "Ko'ngilli" &&
+        ((e.pendingTransfers || []).length || (e.available || []).length));
+    }
+
+    function volunteerCardsHtml(list, canGive) {
+      return (list || []).map((v, i) => {
+        const s = getNormalizedAdvisorEnvStats(v);
+        return `<div class="dir-card"><div class="dir-card-header" style="cursor:default;">
+          <div class="dir-info">
+            <div class="dir-name"><i class="fi fi-rr-user" style="color:var(--accent-color)"></i> ${escHtml(v.fio)}</div>
+            <div class="dir-sub">📞 ${escHtml(v.phone || '-')} | Maslahatchi: ${escHtml(v.advisorFio || '-')}</div>
+            <div class="dir-sub">✉️ Bo'sh: <b>${s.inHandFree}</b> | Biriktirilgan: <b>${s.inHandTotal - s.inHandFree}</b> | Yetqazilgan: <b>${s.deliveredCount}</b> | Jarayonda: <b>${s.pendingCount}</b></div>
+          </div>
+          ${canGive ? `<button type="button" class="env-count-badge" style="cursor:pointer;" onclick="openGiveEnvelopeModal(directoryData.volunteers[${i}])">Konvert berish</button>` : ''}
+        </div></div>`;
+      }).join('');
+    }
+
     function getNormalizedAdvisorEnvStats(adv) {
       const rawStats = adv.envStats || {};
       const rawDenoms = rawStats.byDenom || [];
@@ -1557,7 +1577,7 @@
       if (!tabBar || !tabEnvBtn || !currentUser) return;
 
       const isManager = isAdminUser || currentUser.role === "Boshqaruvchi";
-      const isAdvisor = !isAdminUser && currentUser.role === "Maslahatchi";
+      const isAdvisor = !isAdminUser && (currentUser.role === "Maslahatchi" || isHolder());
       if (!isManager && !isAdvisor) return;
 
       const pendingTransfers = (myEnvelopeSummary && myEnvelopeSummary.pendingTransfers) ? myEnvelopeSummary.pendingTransfers : [];
@@ -1782,8 +1802,11 @@
           ${denomHtml}
         </div>
 
-        <div class="dir-section-title">📤 Bo'sh konvertlarni berish (Boshqaruvchi / Maslahatchiga)</div>
-        ${recipientsHtml}
+        ${currentUser.role === "Maslahatchi" ? `
+          <div class="dir-section-title">📤 Bo'sh konvertlarni berish (Boshqaruvchi / Maslahatchiga)</div>
+          ${recipientsHtml}
+          <div class="dir-section-title">Topuvchilarim konvertlari</div>
+          ${volunteerCardsHtml(directoryData.myVolunteers, false)}` : ''}
       `;
     }
     /* KONVERTNI MAYDALASH (BO'LISH) FUNKSIYALARI */
@@ -2596,10 +2619,12 @@
       if (!container) return;
 
       const advs = directoryData.advisors || [];
-      if (badgeEl) badgeEl.innerText = advs.length;
+      const vols_ = directoryData.volunteers || [];
+      const volSection = `<div class="dir-section-title">Topuvchilar (${vols_.length})</div>` + volunteerCardsHtml(vols_, true);
+      if (badgeEl) badgeEl.innerText = advs.length + vols_.length;
 
       if (!advs.length) {
-        container.innerHTML = '<div class="empty-state">Hozircha tasdiqlangan Maslahatchilar mavjud emas.</div>';
+        container.innerHTML = '<div class="empty-state">Hozircha tasdiqlangan Maslahatchilar mavjud emas.</div>' + volSection;
         return;
       }
 
@@ -2704,7 +2729,7 @@
         `;
       });
 
-      container.innerHTML = html;
+      container.innerHTML = '<div class="dir-section-title">Maslahatchilar</div>' + html + volSection;
     }
 
     function getEnvelopeTemplatesList() {
@@ -2728,7 +2753,7 @@
     }
 
     function openGiveEnvelopeModal(advIdx) {
-      const adv = (directoryData.advisors || [])[advIdx];
+      const adv = typeof advIdx === "object" ? advIdx : (directoryData.advisors || [])[advIdx];
       if (!adv) return;
       givingTargetAdvisor = { chatId: adv.chatId, fio: adv.fio, role: "Maslahatchi", isFromAdvisor: false };
 
@@ -3809,7 +3834,7 @@
         }
         renderEnvelopes(allEnvelopes);
         openEnvelopeSubTab(activeEnvelopeSubTab || 'advisors');
-      } else if (isAdvisor) {
+      } else if (isAdvisor || isHolder()) {
         tabEnvelopeBtn.style.display = "inline-flex";
         if (managerEnvView) managerEnvView.style.display = "none";
         if (advisorEnvView) advisorEnvView.style.display = "block";
@@ -4221,7 +4246,7 @@
           executeBulkStatusUpdate(indices, 'Tasdiqlangan', null, null);
         }
       } else if (category === 'approved') {
-        executeBulkStatusUpdate(indices, 'Berib yuborilgan', null, null);
+        executeBulkStatusUpdate(indices, isHolder() ? 'Yetqazilgan' : 'Berib yuborilgan', null, null);
       } else if (category === 'dispatched') {
         executeBulkStatusUpdate(indices, 'Yetqazilgan', null, null);
       }
@@ -4552,7 +4577,7 @@
       if (manageableCount <= 1) return "";
       const btnLabels = {
         newRecs: '<i class="fi fi-rr-check-double"></i> Tasdiqlash',
-        approved: '<i class="fi fi-rr-truck-side"></i> Berib yuborish',
+        approved: isHolder() ? 'Topshirildi' : '<i class="fi fi-rr-truck-side"></i> Berib yuborish',
         dispatched: '<i class="fi fi-rr-badge-check"></i> Yetqazildi'
       };
       const btnClasses = {
@@ -4640,11 +4665,13 @@
           (currentUser && currentUser.fio && r.sender && extractCleanFioJS(r.sender).toLowerCase() === currentUser.fio.toLowerCase())
         );
 
-        const canManageRecord = isAdvisor || isOwnManagerRecord;
+        const selfRecord = isVolunteer && isHolder() && (cleanStatus === "Yangi" ||
+          (cleanStatus === "Tasdiqlangan" && String(r.approvedBy || "").toLowerCase() === currentUser.fio.toLowerCase()));
+        const canManageRecord = isAdvisor || isOwnManagerRecord || selfRecord;
 
         let canEditRecord = false;
         if (isVolunteer) {
-          if (cleanStatus === "Yangi") canEditRecord = true;
+          if (cleanStatus === "Yangi" || selfRecord) canEditRecord = true;
         } else if (canManageRecord) {
           if (category !== "dispatched" && category !== "delivered") canEditRecord = true;
         }
@@ -4666,7 +4693,11 @@
 
         let delivererSelectHtml = "";
         let statusButtonsHtml = "";
-        if (canManageRecord) {
+        if (selfRecord) {
+          statusButtonsHtml = category === "newRecs"
+            ? `<div class="action-row"><button type="button" class="btn-act btn-approve" id="eapprove-${idx}" ${canApproveNow ? '' : 'disabled'} onclick="saveRecordUpdate(${idx}, 'Tasdiqlangan', '')">Tasdiqlash</button></div>`
+            : `<div class="action-row"><button type="button" class="btn-act btn-deliver" onclick="saveRecordUpdate(${idx}, 'Yetqazilgan', '')">Topshirildi</button></div>`;
+        } else if (canManageRecord) {
           if (category === "newRecs") {
             statusButtonsHtml = `
               <div class="action-row">
