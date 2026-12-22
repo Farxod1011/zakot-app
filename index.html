@@ -866,6 +866,9 @@
           <button type="button" class="sub-tab-btn" id="subTabRepBtn" onclick="openEnvelopeSubTab('report')">
             <i class="fi fi-rr-chart-pie-alt"></i> Hisobot
           </button>
+          <button type="button" class="sub-tab-btn" id="subTabArcBtn" onclick="openEnvelopeSubTab('archive')">
+            <i class="fi fi-rr-box"></i> Arxiv
+          </button>
         </div>
 
         <div id="env-sub-advisors">
@@ -879,8 +882,15 @@
           </button>
         </div>
 
+        <div id="env-sub-archive" style="display:none;">
+          <button type="button" class="submit-btn" style="background:var(--pink-text); border-color:var(--pink-text); margin:0 0 12px;" onclick="openCloseYear()">Zakot yilini yakunlash</button>
+          <div id="archiveList"></div>
+          <div id="archiveView"></div>
+        </div>
+
         <div id="env-sub-report" style="display:none;">
           <div id="globalEnvelopeReportBox"></div>
+          <div id="archiveReportBox"></div>
         </div>
       </div>
 
@@ -1060,6 +1070,18 @@
     </div>
   </div>
 
+  <div id="closeYearModal" class="custom-modal">
+    <div class="modal-box">
+      <div class="modal-title">Zakot yilini yakunlash</div>
+      <div class="modal-text">Yetqazilgan va rad etilgan arizalar arxivga o'tadi va joriy ro'yxatlardan o'chiriladi. Tugallanmagan arizalar va ishlatilmagan konvertlar qoladi.</div>
+      <input type="text" id="archiveName" maxlength="60" placeholder="Arxivga nom bering" oninput="document.getElementById('closeYearYes').disabled = !this.value.trim()">
+      <div class="modal-btn-row">
+        <button type="button" class="modal-btn modal-btn-cancel" onclick="document.getElementById('closeYearModal').classList.remove('show')">Yo'q</button>
+        <button type="button" class="modal-btn modal-btn-danger" id="closeYearYes" onclick="confirmCloseYear()">Ha</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     const tg = window.Telegram?.WebApp;
     if (tg) {
@@ -1079,7 +1101,7 @@
     const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxzz_-WtiwIcIt6giXx-y8ekX05DAJ4um8sV9LYHz82LIOnit-F_i3YqZxoWnAdB56d/exec";
 
     const tgUser = tg?.initDataUnsafe?.user || {};
-    const chatId = tgUser.id ? String(tgUser.id) : "143672895";
+    const chatId = tgUser.id ? String(tgUser.id) : "";
     const username = tgUser.username || "";
 
     const STORAGE_LOGOUT_KEY = "zakot_logged_out_" + chatId;
@@ -1346,10 +1368,19 @@
     function sendPost(payload) {
       return fetch(SCRIPT_URL, {
         method: "POST",
-        mode: "no-cors",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify(payload)
-      });
+        body: JSON.stringify({ ...payload, initData: tg?.initData || "" })
+      })
+        .then(res => res.json())
+        .then(r => {
+          if (r.status !== "SUCCESS" && r.status !== "OK") throw new Error(r.message || r.status);
+          return r;
+        })
+        .catch(err => {
+          showNotice("Amal bajarilmadi: " + err.message);
+          setTimeout(() => location.reload(), 3000);
+          throw err;
+        });
     }
 
     function showNotice(text) {
@@ -1672,7 +1703,7 @@
         });
       } else {
         recipients.push({
-          chatId: "143672895",
+          chatId: "",
           fio: "Boshqaruvchi",
           role: "Boshqaruvchi",
           phone: ""
@@ -2446,7 +2477,16 @@
       envView.style.display = 'none';
       if (repView) repView.style.display = 'none';
 
-      if (subName === 'envelopes') {
+      const arcBtn = document.getElementById('subTabArcBtn');
+      const arcView = document.getElementById('env-sub-archive');
+      arcBtn.classList.remove('active');
+      arcView.style.display = 'none';
+      if (subName === 'archive' || subName === 'report') loadArchives();
+
+      if (subName === 'archive') {
+        arcBtn.classList.add('active');
+        arcView.style.display = 'block';
+      } else if (subName === 'envelopes') {
         envBtn.classList.add('active');
         envView.style.display = 'block';
       } else if (subName === 'report') {
@@ -2456,6 +2496,83 @@
         advBtn.classList.add('active');
         advView.style.display = 'block';
       }
+    }
+
+    /* ===== ARXIV ===== */
+    let archives = [], archiveRows = [], openedArchive = "";
+
+    function openCloseYear() {
+      document.getElementById('archiveName').value = "";
+      document.getElementById('closeYearYes').disabled = true;
+      document.getElementById('closeYearModal').classList.add('show');
+    }
+
+    function confirmCloseYear() {
+      const name = document.getElementById('archiveName').value.trim();
+      document.getElementById('closeYearModal').classList.remove('show');
+      showNotice("Arxivlanmoqda, kuting...");
+      sendPost({ action: "CLOSE_YEAR", name: name }).then(() => {
+        showNotice("Zakot yili yakunlandi!");
+        initApp(activeTabId);
+      });
+    }
+
+    function loadArchives(name) {
+      sendPost({ action: "GET_ARCHIVE", name: name || openedArchive }).then(r => {
+        const safe = JSON.parse(JSON.stringify(r).replace(/[<>]/g, ""));
+        archives = safe.archives;
+        archiveRows = safe.rows;
+        openedArchive = name || openedArchive;
+        const card = (a, click) => `
+          <div class="dir-card"><div class="dir-card-header" ${click}>
+            <div class="dir-info">
+              <div class="dir-name">📁 ${escHtml(a.name)}</div>
+              <div class="dir-sub">Arizalar: ${a.count} | Yetqazilgan: ${a.done} | <b>${formatSumText(a.sum)}</b></div>
+            </div>
+          </div></div>`;
+        document.getElementById('archiveList').innerHTML = archives.length
+          ? archives.map((a, i) => card(a, `onclick="loadArchives(archives[${i}].name)"`)).join('')
+          : '<div class="empty-state">Arxiv hali yo\'q</div>';
+        document.getElementById('archiveReportBox').innerHTML = archives.length
+          ? '<div class="dir-section-title">Arxiv hisoboti</div>' + archives.map(a => card(a, '')).join('')
+          : '';
+        if (openedArchive) renderArchiveView();
+      }).catch(() => {});
+    }
+
+    function renderArchiveView() {
+      const options = key => [...new Set(archiveRows.map(r => r[key]).filter(Boolean))].sort()
+        .map(v => `<option value="${escHtml(v)}">${escHtml(v)}</option>`).join('');
+      const grow = "onfocus=\"this.style.flex=2\" onblur=\"this.style.flex=1\"";
+      document.getElementById('archiveView').innerHTML = `
+        <div class="dir-section-title">📂 ${escHtml(openedArchive)}</div>
+        <input type="text" id="arcSearch" placeholder="Qidiruv: ism, telefon, sabab..." oninput="filterArchive()">
+        <div style="display:flex; gap:8px; margin:8px 0;">
+          <select id="arcSum" style="flex:1; min-width:0; transition:flex .2s;" ${grow} onchange="filterArchive()"><option value="">Barcha summalar</option>${options('amount')}</select>
+          <select id="arcSender" style="flex:1; min-width:0; transition:flex .2s;" ${grow} onchange="filterArchive()"><option value="">Barcha topuvchilar</option>${options('sender')}</select>
+        </div>
+        <div id="arcRows"></div>`;
+      filterArchive();
+    }
+
+    function filterArchive() {
+      const q = document.getElementById('arcSearch').value.trim().toLowerCase();
+      const sum = document.getElementById('arcSum').value;
+      const sender = document.getElementById('arcSender').value;
+      const list = archiveRows.filter(r =>
+        (!sum || r.amount === sum) && (!sender || r.sender === sender) &&
+        (!q || Object.values(r).join(' ').toLowerCase().includes(q)));
+      const total = list.reduce((a, r) => a + (parseInt(r.amount.replace(/\D/g, ''), 10) || 0), 0);
+      document.getElementById('arcRows').innerHTML =
+        `<div class="pick-total-box">${list.length} ta ariza — ${formatSumText(total)}</div>` +
+        list.map(r => `
+          <div class="rep-rec-item">
+            <b>${escHtml(r.fio)}</b> — <b style="color:var(--amount-text)">${escHtml(r.amount || '-')}</b><br>
+            ${escHtml(r.date)} | ${escHtml(r.status)} | 📞 ${escHtml(r.phone || '-')}<br>
+            Topuvchi: ${escHtml(r.sender)} | Tasdiqladi: ${escHtml(r.approver || '-')} | Yetqazdi: ${escHtml(r.status === 'Yetqazilgan' ? r.deliverer : '-')}<br>
+            Sababi: ${escHtml(r.reason || '-')} ${r.reject ? '| Rad sababi: ' + escHtml(r.reject) : ''}<br>
+            Manzil: ${escHtml(r.address || '-')}
+          </div>`).join('');
     }
 
     function toggleEnvAdvisorCard(cardId) {
@@ -3591,12 +3708,15 @@
       const url = SCRIPT_URL +
         "?action=INIT_APP&chatId=" + encodeURIComponent(chatId) +
         "&accountKey=" + encodeURIComponent(savedAccKey) +
+        "&initData=" + encodeURIComponent(tg?.initData || "") +
         "&t=" + Date.now();
 
       fetch(url)
-        .then(res => res.json())
+        .then(res => res.text())
+        .then(t => JSON.parse(t, (k, v) => typeof v === "string" ? v.replace(/[<>]/g, "") : v))
         .then(data => {
           setRefreshSpinning(false);
+          if (data.status === "ERROR") { showScreen('screen-loading'); showNotice(data.message); return; }
           saveOpenCardDraftState();
 
           isAdminUser = Boolean(data.isAdmin);
